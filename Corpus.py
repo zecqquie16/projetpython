@@ -7,12 +7,16 @@ import pandas as pd
 from Author import Author
 from DocumentFactory import DocumentFactory
 from Singleton import Singleton
+from Texte import MOTS_VIDES, decouper_mots
+import re
+from collections import Counter
 
 # Colonnes du CSV. Celles de la fin sont propres à un type de document :
 # nb_commentaires (Hacker News) et co_auteurs (Arxiv), vides pour les autres.
 COLONNES = ["id", "titre", "auteur", "date", "url", "texte",
             "type_doc", "nb_commentaires", "co_auteurs"]
 
+SEPARATEUR = "\x1f"
 
 class Corpus(metaclass=Singleton):
     """Collection de documents et d'auteurs.
@@ -27,19 +31,26 @@ class Corpus(metaclass=Singleton):
         self.id2doc = {}   # id du document -> Document
         self.ndoc = 0
         self.naut = 0
+        self._texte_complet = None
+        self.vocab = None
+        self.freq = None
 
     def add_document(self, document):
         """Ajoute un document (de n'importe quelle classe fille) et met à jour l'auteur."""
         doc_id = self.ndoc
         self.id2doc[doc_id] = document
         self.ndoc += 1
-
+        self._invalider_caches()
         # si nouvel auteur On le crée seulement s'il n'est pas déjà connu
         if document.auteur not in self.authors:
             self.authors[document.auteur] = Author(document.auteur)
             self.naut += 1
         self.authors[document.auteur].add(doc_id, document)
-
+    def _invalider_caches(self):
+        """Oublie la grande chaîne, le vocabulaire et freq (à refaire au prochain besoin)."""
+        self._texte_complet = None
+        self.vocab = None
+        self.freq = None
     def stats_auteur(self, nom):
         """Affiche le nombre de documents et la taille moyenne pour un auteur."""
         if nom not in self.authors:
@@ -134,3 +145,65 @@ class Corpus(metaclass=Singleton):
 
     def __repr__(self):
         return f"Corpus '{self.nom}' : {self.ndoc} documents, {self.naut} auteurs"
+    def _texte_unique(self):
+        """Concatène tous les textes en une seule chaîne, construite une seule fois """
+        if self._texte_complet is None:
+            self._texte_complet = SEPARATEUR.join(doc.texte for doc in self.id2doc.values())
+        return self._texte_complet
+
+    def _trouver(self, motif, contexte, regex):
+        texte = self._texte_unique()
+        if not regex:
+            motif = re.escape(motif)  # le texte tapé est cherché tel quel, sans sens spécial
+        resultats = []
+        for m in re.finditer(motif, texte, flags=re.IGNORECASE):
+            debut = max(0, m.start() - contexte)
+            gauche = texte[debut:m.start()].split(SEPARATEUR)[-1]
+            if debut > 0 and len(gauche) == contexte:
+                gauche = "..." + gauche
+            fin = m.end() + contexte
+            droite = texte[m.end():fin].split(SEPARATEUR)[0]
+            if fin < len(texte) and len(droite) == contexte:
+                droite = droite + "..."
+            resultats.append((gauche.replace("\n", " "), m.group(), droite.replace("\n", " ")))
+        return resultats
+
+    def search(self, mot, contexte=30, regex=False):
+        """Retourne la liste des passages contenant le mot clé"""
+        return [g + trouve + d for g, trouve, d in self._trouver(mot, contexte, regex)]
+
+    def concorde(self, expression, contexte=30, regex=False):
+        return pd.DataFrame(self._trouver(expression, contexte, regex),
+                            columns=["contexte gauche", "motif trouvé", "contexte droit"])
+
+    def construire_vocabulaire(self):
+        """Construit vocab et freq en un seul parcours du corpus
+        occurrences = nombre de fois où le mot apparaît dans tout le corpus (term frequency)
+        documents   = nombre de documents qui contiennent le mot (document frequency)
+        """
+        if self.vocab is not None:
+            return self.vocab  
+        occurrences = Counter()
+        documents = Counter()
+        for doc in self.id2doc.values():
+            mots = decouper_mots(doc.texte)
+            occurrences.update(mots)       
+            documents.update(set(mots))     # un document compte une fois par mot
+        self.vocab = {mot: {"id": i, "occurrences": occurrences[mot], "documents": documents[mot]}
+                      for i, mot in enumerate(sorted(occurrences))}
+        self.freq = pd.DataFrame(
+            {"occurrences": [v["occurrences"] for v in self.vocab.values()],
+             "documents": [v["documents"] for v in self.vocab.values()]},
+            index=list(self.vocab))
+        self.freq.index.name = "mot"
+        return self.vocab
+    def stats(self, n=10, sans_mots_vides=False):
+        self.construire_vocabulaire()
+        freq = self.freq
+        if sans_mots_vides:
+            freq = freq[~freq.index.isin(MOTS_VIDES)]  # on garde les lignes qui ne sont PAS des mots vides
+        print(f"Nombre de mots différents : {len(self.vocab)}")
+        precision = " (hors mots vides)" if sans_mots_vides else ""
+        print(f"Les {n} mots les plus fréquents{precision} :")
+        top = freq.sort_values(["occurrences", "documents"], ascending=False).head(n)
+        print(top.to_string())

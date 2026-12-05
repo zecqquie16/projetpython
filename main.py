@@ -79,8 +79,27 @@ def afficher_apercu(corpus):
     print("\n--- Documents avec leur source  ---")
     for source in corpus.sources():
         corpus.afficher_liste(3, source)
+    print("\n--- Statistiques textuelles (TD6) ---")
+    corpus.stats(10)
+    print()
+    corpus.stats(10, sans_mots_vides=True)
 
-
+def menu_concordancier(corpus):
+    """Demande une expression et affiche son concordancier (TD6 1.2)."""
+    print("\n--- Concordancier ---")
+    while True:
+        try:
+            expression = input("Expression à chercher (Entrée pour quitter) : ").strip()
+        except EOFError:  # pas de clavier (exécution automatique) : on s'arrête
+            break
+        if not expression:
+            break
+        tableau = corpus.concorde(expression, contexte=30)
+        if tableau.empty:
+            print("Aucune occurrence.")
+        else:
+            print(f"{len(tableau)} occurrence(s), les 10 premières :")
+            print(tableau.head(10).to_string())
 def menu_stats_auteur(corpus):
     """Demande un nom d'auteur à l'utilisateur et affiche ses statistiques (TD4 2.4)."""
     exemples = ", ".join(list(corpus.authors)[:5])

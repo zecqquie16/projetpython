@@ -10,4 +10,4 @@ pip install -r requirements.txt
 ## Lancement
 python main.py
 
-## Utilisation de l'IA
+

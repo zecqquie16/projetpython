@@ -1,6 +1,4 @@
 pandas
+numpy
+scipy
 xmltodict
-urllib.request
-urllib.parse
-json
-html
